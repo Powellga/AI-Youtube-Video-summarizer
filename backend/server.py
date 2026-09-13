@@ -449,7 +449,9 @@ def summarize():
 
 @app.route('/validate', methods=['POST'])
 def validate():
-    """Validate a summary's claims using Claude Opus 4.6"""
+    """Validate a summary two ways with Claude Opus 5 + web search:
+    fidelity (does it represent the transcript) and truth (are the claims
+    actually true in reality)."""
     try:
         data = request.json
         summary = data.get('summary')
@@ -478,7 +480,11 @@ def validate():
                 half = max_chars // 2
                 transcript = transcript[:half] + '\n\n[...truncated...]\n\n' + transcript[-half:]
             
-            validation_prompt = f"""You are a fact-checker and critical analyst. A summary was generated from a YouTube video transcript. Your job is to evaluate the validity and accuracy of the summary by cross-referencing it against the original transcript.
+            validation_prompt = f"""You are a fact-checker. A summary was generated from a YouTube video transcript. Evaluate it on two SEPARATE axes and never conflate them:
+
+1. FIDELITY: Does the summary faithfully represent what the transcript says? Note misrepresentations, distortions, or omissions that flatter the video's narrative. Fidelity is NOT truth: a faithful summary of a false video still scores high on fidelity.
+
+2. TRUTH: Are the factual claims actually true in the real world? Check the key claims independently against your own knowledge, using web search when a claim is recent, obscure, or you are unsure. Pay special attention to proper nouns: names, court case captions, citations, dates, and numbers are often garbled in auto-transcripts - verify them rather than assuming the transcript's version is right. A claim can match the transcript and still be false; say so explicitly.
 
 SUMMARY TO VALIDATE:
 {summary}
@@ -486,43 +492,46 @@ SUMMARY TO VALIDATE:
 ORIGINAL TRANSCRIPT:
 {transcript}
 
-Please analyze:
-1. ACCURACY: Does the summary accurately represent what was said in the transcript? Are there any misrepresentations or distortions?
-2. CLAIMS: Identify any specific factual claims made in the summary. For each claim, note whether the transcript supports it, contradicts it, or doesn't address it.
-3. OMISSIONS: Are there critical points from the transcript that the summary misleadingly leaves out?
-4. OVERALL VERDICT: Rate the summary as one of: ACCURATE, MOSTLY ACCURATE, PARTIALLY ACCURATE, MISLEADING, or INACCURATE.
-
-Keep your response concise (3-5 sentences) and lead with the overall verdict."""
+Respond in exactly this format, total under 130 words:
+VERDICT: one of ACCURATE, MOSTLY ACCURATE, PARTIALLY ACCURATE, MISLEADING, INACCURATE - the overall rating, which must reflect the WORSE of the two axes (untrue claims cap the verdict no matter how faithful the summary is).
+FIDELITY: 1-2 sentences on how faithfully the summary represents the transcript.
+TRUTH: 2-4 sentences naming the key claims you checked and whether each is true, false, or unverifiable; call out garbled names or citations and framing bias or flattering omissions."""
         else:
-            validation_prompt = f"""You are a fact-checker and critical analyst. Evaluate the following summary that was generated from a YouTube video. Since the original transcript is unavailable, assess the claims based on your knowledge.
+            validation_prompt = f"""You are a fact-checker. Evaluate the following summary generated from a YouTube video. The transcript is unavailable, so assess the truthfulness of the claims themselves: check the key claims against your own knowledge, using web search when a claim is recent, obscure, or you are unsure. Verify proper nouns (names, case citations, dates, numbers) rather than assuming they are right.
 
 SUMMARY TO VALIDATE:
 {summary}
 
-Please analyze:
-1. Identify specific factual claims in the summary.
-2. For each claim, assess whether it is likely true, false, unverifiable, or misleading based on your knowledge.
-3. Note any red flags, logical inconsistencies, or signs of bias.
-4. Rate the summary as one of: LIKELY ACCURATE, PLAUSIBLE, UNCERTAIN, QUESTIONABLE, or LIKELY INACCURATE.
-
-Keep your response concise (3-5 sentences) and lead with the overall verdict."""
+Respond in exactly this format, total under 130 words:
+VERDICT: one of ACCURATE, MOSTLY ACCURATE, PARTIALLY ACCURATE, MISLEADING, INACCURATE.
+TRUTH: 2-4 sentences naming the key claims you checked and whether each is true, false, or unverifiable; note any framing bias."""
         
         logging.info('Calling Claude Opus for validation...')
 
         try:
-            message = client.messages.create(
-                model='claude-opus-4-8',
-                max_tokens=500,
-                messages=[{
-                    'role': 'user',
-                    'content': validation_prompt
-                }]
-            )
+            convo = [{'role': 'user', 'content': validation_prompt}]
+            for _ in range(3):
+                message = client.with_options(timeout=75.0).messages.create(
+                    model='claude-opus-5',
+                    max_tokens=4000,
+                    tools=[{
+                        'type': 'web_search_20260209',
+                        'name': 'web_search',
+                        'max_uses': 3
+                    }],
+                    messages=convo
+                )
+                # Server-side web search can pause the turn; continue until done
+                if message.stop_reason != 'pause_turn':
+                    break
+                convo.append({'role': 'assistant', 'content': message.content})
         except Exception as api_err:
             logging.error(f'Claude Opus API call failed: {api_err}')
             return jsonify({'success': False, 'error': f'Validation service error: {api_err}'}), 502
 
-        validation = message.content[0].text
+        # Web-search citations split the answer into multiple contiguous text
+        # blocks; join with no separator to avoid mid-sentence breaks.
+        validation = ''.join(b.text for b in message.content if b.type == 'text').strip()
         logging.info(f'Validation result: {validation[:100]}...')
         
         return jsonify({

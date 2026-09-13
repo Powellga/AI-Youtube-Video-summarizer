@@ -387,7 +387,7 @@ if (window.ytSummarizerInitialized) {
             <div class="summary-header">
               <span class="summary-icon">🔍</span>
               <span class="summary-title">Validity Check</span>
-              <span class="validation-model">Claude Opus 4.6</span>
+              <span class="validation-model">Claude Opus 5</span>
             </div>
             <p class="validation-text">${validation}</p>
             <div class="summary-actions">
