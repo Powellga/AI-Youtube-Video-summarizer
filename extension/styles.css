@@ -1,5 +1,33 @@
 /* Styles for the YouTube Transcript Summary tooltip */
 
+.yt-transcript-summary-tooltip .tooltip-close-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: #9aa0b0;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+
+.yt-transcript-summary-tooltip .tooltip-close-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.yt-transcript-summary-tooltip .summary-header {
+  padding-right: 24px;
+}
+
 .yt-transcript-summary-tooltip {
   position: absolute;
   z-index: 10000;

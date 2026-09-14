@@ -21,6 +21,9 @@ if (window.ytSummarizerInitialized) {
     let currentValidationText = null;
     let dismissTimeout = null;
     let validationInProgress = false;
+    // Once the validity analysis starts, tooltips are pinned open and only a
+    // close button (or Escape) dismisses them - stray mouse moves must not.
+    let pinnedOpen = false;
 
     function init() {
       console.log('🎬 YouTube Transcript Summarizer - Initializing...');
@@ -30,10 +33,18 @@ if (window.ytSummarizerInitialized) {
         delete el.dataset.summarizerAttached;
       });
       
-      // Close tooltips when clicking elsewhere
+      // Close tooltips when clicking elsewhere (unless pinned open)
       document.addEventListener('click', (e) => {
+        if (pinnedOpen) return;
         if (currentTooltip && !currentTooltip.contains(e.target) &&
             (!validationTooltip || !validationTooltip.contains(e.target))) {
+          dismissAllTooltips();
+        }
+      });
+
+      // Escape always closes everything, pinned or not
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && (currentTooltip || validationTooltip)) {
           dismissAllTooltips();
         }
       });
@@ -117,8 +128,8 @@ if (window.ytSummarizerInitialized) {
     // Schedule tooltip dismissal with a short delay
     function scheduleDismiss() {
       cancelDismiss();
-      // Don't dismiss while validation is in progress or tooltip is showing results
-      if (validationInProgress) return;
+      // Don't dismiss while validation is in progress or pinned open
+      if (validationInProgress || pinnedOpen) return;
       dismissTimeout = setTimeout(() => {
         if (!tooltipHovered && !thumbnailHovered && !validationInProgress) {
           removeTooltip();
@@ -198,6 +209,8 @@ if (window.ytSummarizerInitialized) {
 
     async function handleVideoHover(element) {
       if (!element) return;
+      // Don't replace a pinned analysis window by hovering other videos
+      if (pinnedOpen) return;
 
       const videoId = extractVideoId(element);
       if (!videoId) return;
@@ -292,10 +305,11 @@ if (window.ytSummarizerInitialized) {
         `;
       }
       
+      attachCloseButton(tooltip);
       document.body.appendChild(tooltip);
       positionTooltip(tooltip, element);
       currentTooltip = tooltip;
-      
+
       // Attach click handler for validate button
       const validateBtn = tooltip.querySelector('#yt-validate-btn');
       if (validateBtn) {
@@ -306,11 +320,26 @@ if (window.ytSummarizerInitialized) {
       }
     }
 
+    // Every tooltip gets an X in the corner; it closes everything
+    function attachCloseButton(tooltip) {
+      const closeBtn = document.createElement('button');
+      closeBtn.className = 'tooltip-close-btn';
+      closeBtn.title = 'Close';
+      closeBtn.textContent = '×';
+      closeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        dismissAllTooltips();
+      });
+      tooltip.appendChild(closeBtn);
+    }
+
     async function handleValidateClick() {
       if (!currentSummaryText || !currentVideoId) return;
 
-      // Lock tooltips open during validation
+      // Lock tooltips open during validation and pin them open after it -
+      // only the close button or Escape dismisses them from here on
       validationInProgress = true;
+      pinnedOpen = true;
       cancelDismiss();
 
       const validateBtn = document.querySelector('#yt-validate-btn');
@@ -326,6 +355,9 @@ if (window.ytSummarizerInitialized) {
           videoId: currentVideoId
         }, 90000);
 
+        // User closed the windows while the analysis was running - drop the result
+        if (!validationInProgress) return;
+
         if (response && response.success) {
           currentValidationText = response.data.validation;
           showValidationTooltip(response.data.validation);
@@ -333,7 +365,10 @@ if (window.ytSummarizerInitialized) {
           showValidationTooltip(null, (response && response.error) || 'Validation failed');
         }
       } catch (error) {
+        if (!validationInProgress) return;
         showValidationTooltip(null, 'Extension error occurred');
+      } finally {
+        validationInProgress = false;
       }
 
       // Re-enable button
@@ -402,8 +437,10 @@ if (window.ytSummarizerInitialized) {
         `;
       }
       
+      attachCloseButton(tooltip);
+      pinnedOpen = true;
       document.body.appendChild(tooltip);
-      
+
       // Position validation tooltip below the summary tooltip
       if (currentTooltip) {
         const summaryRect = currentTooltip.getBoundingClientRect();
@@ -549,6 +586,7 @@ if (window.ytSummarizerInitialized) {
       tooltipHovered = false;
       thumbnailHovered = false;
       validationInProgress = false;
+      pinnedOpen = false;
       cancelDismiss();
       removeTooltip();
       removeValidationTooltip();
