@@ -288,7 +288,14 @@ except Exception as e:
             return None, "YouTube response could not be parsed (try updating yt-dlp)"
 
         if 'error' in result:
-            return None, result['error']
+            err = result['error']
+            if 'not a bot' in err or 'Sign in to confirm' in err:
+                logging.error(f'YouTube bot check for {video_id}: {err[:150]}')
+                return None, ("YouTube is blocking transcript requests from this "
+                              "network (bot check). This happens when traffic goes "
+                              "through a VPN or datacenter address. Disconnect the "
+                              "VPN, or add YouTube cookies to backend\\cookies.txt.")
+            return None, err
         return result['transcript'], None
 
     except json.JSONDecodeError as e:
